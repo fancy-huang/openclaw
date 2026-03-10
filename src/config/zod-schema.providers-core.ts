@@ -129,6 +129,17 @@ const validateTelegramCustomCommands = (
   }
 };
 
+export const PairingMessageConfigSchema = z
+  .object({
+    header: z.string().optional(),
+    senderIdLabel: z.string().optional(),
+    codeLabel: z.string().optional(),
+    footer: z.string().optional(),
+    showCliHint: z.boolean().optional(),
+  })
+  .strict()
+  .optional();
+
 function normalizeTelegramStreamingConfig(value: { streaming?: unknown; streamMode?: unknown }) {
   value.streaming = resolveTelegramPreviewStreamMode(value);
   delete value.streamMode;
@@ -1180,17 +1191,6 @@ export const IrcConfigSchema = IrcAccountSchemaBase.extend({
     });
   }
 });
-
-export const PairingMessageConfigSchema = z
-  .object({
-    header: z.string().optional(),
-    senderIdLabel: z.string().optional(),
-    codeLabel: z.string().optional(),
-    footer: z.string().optional(),
-    showCliHint: z.boolean().optional(),
-  })
-  .strict()
-  .optional();
 
 export const IMessageAccountSchemaBase = z
   .object({
