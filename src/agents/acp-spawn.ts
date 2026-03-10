@@ -4,6 +4,10 @@ import {
   cleanupFailedAcpSpawn,
   type AcpSpawnRuntimeCloseHandle,
 } from "../acp/control-plane/spawn.js";
+import {
+  buildTelegramTopicConversationId,
+  parseTelegramTopicConversation,
+} from "../acp/conversation-id.js";
 import { isAcpEnabledByPolicy, resolveAcpAgentPolicyError } from "../acp/policy.js";
 import {
   resolveAcpSessionCwd,
@@ -27,12 +31,14 @@ import { loadConfig } from "../config/config.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { loadSessionStore, resolveStorePath, type SessionEntry } from "../config/sessions.js";
 import { resolveSessionTranscriptFile } from "../config/sessions/transcript.js";
+import { parseDiscordTarget } from "../discord/targets.js";
 import { callGateway } from "../gateway/call.js";
 import { areHeartbeatsEnabled } from "../infra/heartbeat-wake.js";
 import { resolveConversationIdFromTargets } from "../infra/outbound/conversation-id.js";
 import {
   getSessionBindingService,
   isSessionBindingError,
+  type SessionBindingPlacement,
   type SessionBindingRecord,
 } from "../infra/outbound/session-binding-service.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
@@ -40,7 +46,10 @@ import {
   isSubagentSessionKey,
   normalizeAgentId,
   parseAgentSessionKey,
+  resolveAgentIdFromSessionKey,
 } from "../routing/session-key.js";
+import { deriveSessionChatType } from "../sessions/session-key-utils.js";
+import { isNumericTelegramChatId, parseTelegramTarget } from "../telegram/targets.js";
 import { deliveryContextFromSession, normalizeDeliveryContext } from "../utils/delivery-context.js";
 import {
   type AcpSpawnParentRelayHandle,
@@ -121,6 +130,7 @@ type PreparedAcpThreadBinding = {
   channel: string;
   accountId: string;
   conversationId: string;
+  placement: SessionBindingPlacement;
 };
 
 function resolveSpawnMode(params: {
@@ -311,13 +321,184 @@ async function persistAcpSpawnSessionFileBestEffort(params: {
 }
 
 function resolveConversationIdForThreadBinding(params: {
+  channel?: string;
   to?: string;
   threadId?: string | number;
 }): string | undefined {
+  const channel = params.channel?.trim().toLowerCase();
+  const explicitThreadId =
+    params.threadId != null ? String(params.threadId).trim() || undefined : undefined;
+  if (channel === "telegram") {
+    const rawTarget = params.to?.trim() || "";
+    if (!rawTarget) {
+      return undefined;
+    }
+    const parsedTarget = parseTelegramTarget(rawTarget);
+    const chatId = parsedTarget.chatId.trim();
+    if (!chatId) {
+      return undefined;
+    }
+    const topicId =
+      explicitThreadId ??
+      (parsedTarget.messageThreadId != null
+        ? String(parsedTarget.messageThreadId).trim()
+        : undefined);
+    if (topicId) {
+      // Telegram topic bindings must stay canonical so later delivery never
+      // mistakes a topic id for a standalone chat id.
+      if (!isNumericTelegramChatId(chatId)) {
+        return undefined;
+      }
+      return (
+        buildTelegramTopicConversationId({
+          chatId,
+          topicId,
+        }) ?? undefined
+      );
+    }
+    return chatId;
+  }
   return resolveConversationIdFromTargets({
     threadId: params.threadId,
     targets: [params.to],
   });
+}
+
+function isDiscordDirectTarget(rawTarget: string | undefined): boolean {
+  const trimmed = rawTarget?.trim() || "";
+  if (!trimmed) {
+    return false;
+  }
+  try {
+    return parseDiscordTarget(trimmed)?.kind === "user";
+  } catch {
+    return false;
+  }
+}
+
+function isDiscordDirectContext(params: {
+  requesterSessionKey?: string;
+  requesterTo?: string;
+  requesterFallbackTo?: string;
+}): boolean {
+  if (deriveSessionChatType(params.requesterSessionKey) === "direct") {
+    return true;
+  }
+  return (
+    isDiscordDirectTarget(params.requesterTo) || isDiscordDirectTarget(params.requesterFallbackTo)
+  );
+}
+
+function resolveStoredRequesterDeliveryContext(params: {
+  cfg: OpenClawConfig;
+  requesterSessionKey?: string;
+}) {
+  const requesterSessionKey = params.requesterSessionKey?.trim();
+  if (!requesterSessionKey) {
+    return undefined;
+  }
+  const requesterAgentId = resolveAgentIdFromSessionKey(requesterSessionKey);
+  const storePath = resolveStorePath(params.cfg.session?.store, { agentId: requesterAgentId });
+  const sessionStore = loadSessionStore(storePath);
+  return deliveryContextFromSession(sessionStore[requesterSessionKey]);
+}
+
+function resolveAcpThreadBindingPlacement(params: {
+  channel: string;
+  requesterSessionKey?: string;
+  requesterTo?: string;
+  requesterFallbackTo?: string;
+  threadId?: string | number;
+}): SessionBindingPlacement {
+  if (params.channel === "telegram") {
+    return "current";
+  }
+  if (params.channel === "discord") {
+    const threadId =
+      params.threadId != null ? String(params.threadId).trim() || undefined : undefined;
+    if (threadId) {
+      return "current";
+    }
+    if (
+      isDiscordDirectContext({
+        requesterSessionKey: params.requesterSessionKey,
+        requesterTo: params.requesterTo,
+        requesterFallbackTo: params.requesterFallbackTo,
+      })
+    ) {
+      return "current";
+    }
+  }
+  return "child";
+}
+
+function resolveAcpInlineDeliveryTarget(params: {
+  binding?: SessionBindingRecord | null;
+  requesterOrigin?: {
+    channel?: string;
+    to?: string;
+    threadId?: string | number;
+  };
+  requesterSessionKey?: string;
+  requesterFallbackTo?: string;
+}): { to?: string; threadId?: string } {
+  const requesterTo = params.requesterOrigin?.to?.trim() || undefined;
+  const requesterThreadId =
+    params.requesterOrigin?.threadId != null
+      ? String(params.requesterOrigin.threadId).trim() || undefined
+      : undefined;
+  const conversationId = params.binding?.conversation.conversationId?.trim() || "";
+  if (!conversationId) {
+    return {
+      to: requesterTo,
+      ...(requesterThreadId ? { threadId: requesterThreadId } : {}),
+    };
+  }
+
+  const channel = (params.requesterOrigin?.channel ?? params.binding?.conversation.channel ?? "")
+    .trim()
+    .toLowerCase();
+  if (channel === "telegram") {
+    const parsedTopic = parseTelegramTopicConversation({
+      conversationId,
+      parentConversationId: params.binding?.conversation.parentConversationId,
+    });
+    if (parsedTopic) {
+      return {
+        to: `telegram:${parsedTopic.chatId}`,
+        threadId: parsedTopic.topicId,
+      };
+    }
+    return {
+      to: `telegram:${conversationId}`,
+    };
+  }
+
+  if (channel === "discord") {
+    if (
+      isDiscordDirectContext({
+        requesterSessionKey: params.requesterSessionKey,
+        requesterTo,
+        requesterFallbackTo: params.requesterFallbackTo,
+      })
+    ) {
+      return {
+        to: requesterTo || params.requesterFallbackTo || `channel:${conversationId}`,
+      };
+    }
+    const parentConversationId = params.binding?.conversation.parentConversationId?.trim() || "";
+    return {
+      to:
+        requesterTo ||
+        (parentConversationId ? `channel:${parentConversationId}` : `channel:${conversationId}`),
+      threadId: conversationId,
+    };
+  }
+
+  return {
+    to: requesterTo,
+    ...(requesterThreadId ? { threadId: requesterThreadId } : {}),
+  };
 }
 
 function prepareAcpThreadBinding(params: {
@@ -326,6 +507,8 @@ function prepareAcpThreadBinding(params: {
   accountId?: string;
   to?: string;
   threadId?: string | number;
+  requesterSessionKey?: string;
+  requesterFallbackTo?: string;
 }): { ok: true; binding: PreparedAcpThreadBinding } | { ok: false; error: string } {
   const channel = params.channel?.trim().toLowerCase();
   if (!channel) {
@@ -373,13 +556,14 @@ function prepareAcpThreadBinding(params: {
       error: `Thread bindings are unavailable for ${policy.channel}.`,
     };
   }
-  if (!capabilities.bindSupported || !capabilities.placements.includes("child")) {
+  if (!capabilities.bindSupported) {
     return {
       ok: false,
-      error: `Thread bindings do not support ACP thread spawn for ${policy.channel}.`,
+      error: `Thread bindings are unavailable for ${policy.channel}.`,
     };
   }
   const conversationId = resolveConversationIdForThreadBinding({
+    channel: policy.channel,
     to: params.to,
     threadId: params.threadId,
   });
@@ -389,6 +573,19 @@ function prepareAcpThreadBinding(params: {
       error: `Could not resolve a ${policy.channel} conversation for ACP thread spawn.`,
     };
   }
+  const placement = resolveAcpThreadBindingPlacement({
+    channel: policy.channel,
+    requesterSessionKey: params.requesterSessionKey,
+    requesterTo: params.to,
+    requesterFallbackTo: params.requesterFallbackTo,
+    threadId: params.threadId,
+  });
+  if (!capabilities.placements.includes(placement)) {
+    return {
+      ok: false,
+      error: `Thread bindings do not support ACP ${placement} placement for ${policy.channel}.`,
+    };
+  }
 
   return {
     ok: true,
@@ -396,6 +593,7 @@ function prepareAcpThreadBinding(params: {
       channel: policy.channel,
       accountId: policy.accountId,
       conversationId,
+      placement,
     },
   };
 }
@@ -516,6 +714,10 @@ export async function spawnAcpDirect(
 
   const sessionKey = `agent:${targetAgentId}:acp:${crypto.randomUUID()}`;
   const runtimeMode = resolveAcpSessionMode(spawnMode);
+  const requesterStoredOrigin = resolveStoredRequesterDeliveryContext({
+    cfg,
+    requesterSessionKey: requesterInternalKey,
+  });
 
   let preparedBinding: PreparedAcpThreadBinding | null = null;
   if (requestThreadBinding) {
@@ -525,6 +727,8 @@ export async function spawnAcpDirect(
       accountId: ctx.agentAccountId,
       to: ctx.agentTo,
       threadId: ctx.agentThreadId,
+      requesterSessionKey: ctx.agentSessionKey,
+      requesterFallbackTo: requesterStoredOrigin?.to,
     });
     if (!prepared.ok) {
       return {
@@ -588,7 +792,7 @@ export async function spawnAcpDirect(
           accountId: preparedBinding.accountId,
           conversationId: preparedBinding.conversationId,
         },
-        placement: "child",
+        placement: preparedBinding.placement,
         metadata: {
           threadName: resolveThreadBindingThreadName({
             agentId: targetAgentId,
@@ -620,7 +824,9 @@ export async function spawnAcpDirect(
       });
       if (!binding?.conversation.conversationId) {
         throw new Error(
-          `Failed to create and bind a ${preparedBinding.channel} thread for this ACP session.`,
+          preparedBinding.placement === "child"
+            ? `Failed to create and bind a ${preparedBinding.channel} thread for this ACP session.`
+            : `Failed to bind this ${preparedBinding.channel} conversation to the ACP session.`,
         );
       }
       if (sessionId) {
@@ -659,16 +865,14 @@ export async function spawnAcpDirect(
     to: ctx.agentTo,
     threadId: ctx.agentThreadId,
   });
-  // For thread-bound ACP spawns, force bootstrap delivery to the new child thread.
-  const boundThreadIdRaw = binding?.conversation.conversationId;
-  const boundThreadId = boundThreadIdRaw ? String(boundThreadIdRaw).trim() || undefined : undefined;
-  const fallbackThreadIdRaw = requesterOrigin?.threadId;
-  const fallbackThreadId =
-    fallbackThreadIdRaw != null ? String(fallbackThreadIdRaw).trim() || undefined : undefined;
-  const deliveryThreadId = boundThreadId ?? fallbackThreadId;
-  const inferredDeliveryTo = boundThreadId
-    ? `channel:${boundThreadId}`
-    : requesterOrigin?.to?.trim() || (deliveryThreadId ? `channel:${deliveryThreadId}` : undefined);
+  const inlineDeliveryTarget = resolveAcpInlineDeliveryTarget({
+    binding,
+    requesterOrigin,
+    requesterSessionKey: ctx.agentSessionKey,
+    requesterFallbackTo: requesterStoredOrigin?.to,
+  });
+  const deliveryThreadId = inlineDeliveryTarget.threadId;
+  const inferredDeliveryTo = inlineDeliveryTarget.to;
   const hasDeliveryTarget = Boolean(requesterOrigin?.channel && inferredDeliveryTo);
   // Fresh one-shot ACP runs should bootstrap the worker first, then let higher layers
   // decide how to relay status. Inline delivery is reserved for thread-bound sessions.

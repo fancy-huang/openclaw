@@ -131,6 +131,10 @@ export function applySetupAccountConfigPatch(params: {
     channelKey: params.channelKey,
     accountId: params.accountId,
     patch: params.patch,
+    accountPatch: {
+      ...params.patch,
+      enabled: true,
+    },
   });
 }
 
