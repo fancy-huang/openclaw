@@ -90,7 +90,7 @@ describe("kudositySmsPlugin", () => {
       const originalApiKey = process.env.KUDOSITY_API_KEY;
       const originalSender = process.env.KUDOSITY_SENDER;
 
-      process.env.KUDOSITY_API_KEY = "env-api-key";
+      process.env.KUDOSITY_API_KEY = "env-api-key"; // pragma: allowlist secret
       process.env.KUDOSITY_SENDER = "+61411111111";
 
       try {
