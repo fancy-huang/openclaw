@@ -1,3 +1,4 @@
+import path from "node:path";
 import { completeSimple, type AssistantMessage } from "@mariozechner/pi-ai";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { ensureCustomApiRegistered } from "../agents/custom-api-registry.js";
@@ -272,15 +273,17 @@ describe("tts", () => {
   describe("maybeNormalizeVoiceBubbleAudio", () => {
     it("transcodes webm audio to ogg for voice-bubble channels", async () => {
       runFfmpegMock.mockResolvedValueOnce("");
+      const inputPath = path.join(path.sep, "tmp", "voice.webm");
+      const outputPath = path.join(path.sep, "tmp", "voice.ogg");
 
       const result = await maybeNormalizeVoiceBubbleAudio({
-        audioPath: "/tmp/voice.webm",
+        audioPath: inputPath,
         channelId: "whatsapp",
       });
 
-      expect(result).toBe("/tmp/voice.ogg");
+      expect(result).toBe(outputPath);
       expect(runFfmpegMock).toHaveBeenCalledWith(
-        expect.arrayContaining(["-i", "/tmp/voice.webm", "-c:a", "libopus", "/tmp/voice.ogg"]),
+        expect.arrayContaining(["-i", inputPath, "-c:a", "libopus", outputPath]),
       );
     });
 
