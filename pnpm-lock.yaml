@@ -3210,6 +3210,12 @@ packages:
     os: [darwin]
     hasBin: true
 
+  '@tloncorp/tlon-skill-linux-arm64@0.2.2':
+    resolution: {integrity: sha512-Z5QfRk36NfDj9hYTUCepe6NaCW3qf6jgyh1BpbwD6aJjeRPg6mY+Ds9LhAQ/M7nGSMs17rK5/Vhtw5la2hN2Yw==}
+    cpu: [arm64]
+    os: [linux]
+    hasBin: true
+
   '@tloncorp/tlon-skill-linux-x64@0.2.2':
     resolution: {integrity: sha512-kV295YRWiAxMX15zaLv9sdDp/4lKZl7zxKNln3pCaLYKOCDsbL/7fc8xgzaLIvumWsv8Hs8ShzmxSDjlXpS8Nw==}
     cpu: [x64]
@@ -9926,6 +9932,9 @@ snapshots:
   '@tloncorp/tlon-skill-darwin-x64@0.2.2':
     optional: true
 
+  '@tloncorp/tlon-skill-linux-arm64@0.2.2':
+    optional: true
+
   '@tloncorp/tlon-skill-linux-x64@0.2.2':
     optional: true
 
@@ -9933,6 +9942,7 @@ snapshots:
     optionalDependencies:
       '@tloncorp/tlon-skill-darwin-arm64': 0.2.2
       '@tloncorp/tlon-skill-darwin-x64': 0.2.2
+      '@tloncorp/tlon-skill-linux-arm64': 0.2.2
       '@tloncorp/tlon-skill-linux-x64': 0.2.2
 
   '@tokenizer/inflate@0.4.1':
