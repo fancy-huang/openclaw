@@ -74,11 +74,12 @@ Examples: `"rwx"` (full access), `"r--"` (read only), `"r-x"` (read + exec), `"-
 ## Layers
 
 ```
-base → agents["myagent"]
+base → agents["*"] → agents["myagent"]
 ```
 
 - **`base`** — applies to all agents. Deny entries here can never be overridden.
-- **`agents`** — per-agent overrides. Each agent block is merged on top of `base`: deny is additive, rules are shallow-merged (agent wins on collision), default is agent-wins if set.
+- **`agents["*"]`** — wildcard block applied to every agent after `base`, before the agent-specific block. Useful for org-wide rules.
+- **`agents`** — per-agent overrides. Each agent block is merged on top of `base` (and `agents["*"]` if present): deny is additive, rules are shallow-merged (agent wins on collision), default is agent-wins if set.
 
 ## Enforcement
 
@@ -106,6 +107,30 @@ Common mistakes caught by the validator:
 - `rules`, `deny`, or `default` placed at the top level instead of under `base`
 - Permission strings that are not exactly 3 characters (`"rwx"`, `"r--"`, `"---"`, etc.)
 - Empty deny entries
+
+### Bare directory paths
+
+If a rule path has no glob suffix and resolves to a real directory (e.g. `"~/dev/openclaw"` instead of `"~/dev/openclaw/**"`), the validator auto-expands it to `/**` and logs a one-time diagnostic:
+
+```
+[access-policy] rules["~/dev/openclaw"] is a directory — rule auto-expanded to "~/dev/openclaw/**" so it covers all contents.
+```
+
+A bare path without `/**` would match only the directory entry itself, not its contents.
+
+## A2A trust scope
+
+When an agent spawns a subagent, the subagent runs with its own agent identity and its own policy block applies. This is correct for standard OpenClaw subagent spawning.
+
+For cross-agent MCP tool delegation (an orchestrator invoking a tool on behalf of a subagent via an MCP channel), the calling agent's identity governs — no automatic narrowing to the subagent's policy occurs. Explicit delegation controls are planned as a follow-up.
+
+## Known limitations
+
+**Metadata leak via directory listing.** `find`, `ls`, and shell globs use `readdir()` to enumerate directory contents, which is allowed. When content access is then denied at `open()`, the filenames are already visible in the error output. Content is protected; filenames are not. This is inherent to how OS-level enforcement works at the syscall level.
+
+**Interpreter bypass of exec bit.** The `x` bit gates `execve()` on the file itself. Running `bash script.sh` executes bash (permitted), which reads the script as text (read permitted if `r` is set). The exec bit on the script is irrelevant for interpreter-based invocations. To prevent execution of a script entirely, place it in the deny list (no read access).
+
+**No approval flow.** Access policy is fail-closed: a denied operation returns an error immediately. There is no `ask`/`on-miss` mode equivalent to exec approvals. If an agent hits a denied path, it receives a permission error and must handle it. Interactive approval for filesystem access is planned as a follow-up feature.
 
 ## Related
 
