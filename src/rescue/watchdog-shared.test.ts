@@ -58,6 +58,16 @@ describe("buildRescueProfileEnv", () => {
 
     expect(env.OPENCLAW_GATEWAY_PORT).toBe("29999");
   });
+
+  it("drops gateway port override when deriving a different target profile", () => {
+    const env = buildRescueProfileEnv("work", {
+      HOME: "/home/tester",
+      OPENCLAW_PROFILE: "rescue",
+      OPENCLAW_GATEWAY_PORT: "29998",
+    });
+
+    expect(env.OPENCLAW_GATEWAY_PORT).toBeUndefined();
+  });
 });
 
 describe("canEnableRescueWatchdog", () => {
