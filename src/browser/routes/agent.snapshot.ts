@@ -340,17 +340,41 @@ export function registerBrowserAgentSnapshotRoutes(
       const snap =
         profileCtx.profile.driver === "extension" || !tab.wsUrl
           ? (() => {
-              // Extension relay doesn't expose per-page WS URLs; run AX snapshot via Playwright CDP session.
-              // Also covers cases where wsUrl is missing/unusable.
+              // Extension relay can block Playwright CDP attachment APIs used by AX snapshots.
+              // In that case, degrade gracefully to a relay-safe AI/role snapshot instead of failing.
               return requirePwAi(res, "aria snapshot").then(async (pw) => {
                 if (!pw) {
                   return null;
                 }
-                return await pw.snapshotAriaViaPlaywright({
-                  cdpUrl: profileCtx.profile.cdpUrl,
-                  targetId: tab.targetId,
-                  limit,
-                });
+                try {
+                  return await pw.snapshotAriaViaPlaywright({
+                    cdpUrl: profileCtx.profile.cdpUrl,
+                    targetId: tab.targetId,
+                    limit,
+                  });
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : JSON.stringify(err);
+                  if (
+                    !msg.includes("Target.attachToBrowserTarget") &&
+                    !msg.includes("newCDPSession") &&
+                    !msg.includes("Not allowed")
+                  ) {
+                    throw err;
+                  }
+                  const roleSnap = await pw.snapshotRoleViaPlaywright({
+                    cdpUrl: profileCtx.profile.cdpUrl,
+                    targetId: tab.targetId,
+                    refsMode: "aria",
+                  });
+                  return {
+                    nodes: roleSnap.snapshot
+                      .split("\n")
+                      .map((line: string) => line.trim())
+                      .filter(Boolean)
+                      .slice(0, limit)
+                      .map((name: string) => ({ role: "text", name })),
+                  };
+                }
               });
             })()
           : snapshotAria({ wsUrl: tab.wsUrl ?? "", limit });
