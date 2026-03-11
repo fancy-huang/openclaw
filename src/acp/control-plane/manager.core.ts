@@ -1,3 +1,4 @@
+import { resolveAcpSpawnAgentEnv } from "../../agents/acp-spawn-agent-env.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import { logVerbose } from "../../globals.js";
 import { normalizeAgentId } from "../../routing/session-key.js";
@@ -236,6 +237,7 @@ export class AcpSessionManager {
             mode: input.mode,
             resumeSessionId: input.resumeSessionId,
             cwd: requestedCwd,
+            env: input.agentEnv,
           }),
         fallbackCode: "ACP_SESSION_INIT_FAILED",
         fallbackMessage: "Could not initialize ACP session runtime.",
@@ -931,6 +933,7 @@ export class AcpSessionManager {
           agent,
           mode,
           cwd,
+          env: resolveAcpSpawnAgentEnv({ cfg: params.cfg, agentId: agent }),
         }),
       fallbackCode: "ACP_SESSION_INIT_FAILED",
       fallbackMessage: "Could not initialize ACP session runtime.",

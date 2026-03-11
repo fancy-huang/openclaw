@@ -400,6 +400,9 @@ function prepareAcpThreadBinding(params: {
   };
 }
 
+export { resolveAcpSpawnAgentEnv } from "./acp-spawn-agent-env.js";
+import { resolveAcpSpawnAgentEnv } from "./acp-spawn-agent-env.js";
+
 export async function spawnAcpDirect(
   params: SpawnAcpParams,
   ctx: SpawnAcpContext,
@@ -565,6 +568,7 @@ export async function spawnAcpDirect(
         stage: "spawn",
       });
     }
+    const agentEnv = resolveAcpSpawnAgentEnv({ cfg, agentId: targetAgentId });
     const initialized = await acpManager.initializeSession({
       cfg,
       sessionKey,
@@ -573,6 +577,7 @@ export async function spawnAcpDirect(
       resumeSessionId: params.resumeSessionId,
       cwd: params.cwd,
       backendId: cfg.acp?.backend,
+      agentEnv,
     });
     initializedRuntime = {
       runtime: initialized.runtime,

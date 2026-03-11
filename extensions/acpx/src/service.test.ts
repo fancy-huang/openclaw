@@ -91,7 +91,7 @@ describe("createAcpxRuntimeService", () => {
       expect(ensureAcpxSpy).toHaveBeenCalledOnce();
       expect(ensureAcpxSpy).toHaveBeenCalledWith(
         expect.objectContaining({
-          stripProviderAuthEnvVars: true,
+          command: expect.any(String),
         }),
       );
       expect(probeAvailabilitySpy).toHaveBeenCalledOnce();

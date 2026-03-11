@@ -125,6 +125,8 @@ export class AcpxRuntime implements AcpRuntime {
   private readonly mcpProxyAgentCommandCache = new Map<string, string>();
   private readonly spawnCommandOptions: SpawnCommandOptions;
   private readonly loggedSpawnResolutions = new Set<string>();
+  /** Per-session env overrides stored at ensureSession time, used for runTurn spawns. */
+  private readonly sessionEnvOverrides = new Map<string, Record<string, string>>();
 
   constructor(
     private readonly config: ResolvedAcpxPluginConfig,
@@ -170,7 +172,6 @@ export class AcpxRuntime implements AcpRuntime {
       command: this.config.command,
       cwd: this.config.cwd,
       expectedVersion: this.config.expectedVersion,
-      stripProviderAuthEnvVars: this.config.stripProviderAuthEnvVars,
       spawnOptions: this.spawnCommandOptions,
     });
     if (!versionCheck.ok) {
@@ -184,7 +185,6 @@ export class AcpxRuntime implements AcpRuntime {
           command: this.config.command,
           args: ["--help"],
           cwd: this.config.cwd,
-          stripProviderAuthEnvVars: this.config.stripProviderAuthEnvVars,
         },
         this.spawnCommandOptions,
       );
@@ -219,6 +219,7 @@ export class AcpxRuntime implements AcpRuntime {
       args: ensureCommand,
       cwd,
       fallbackCode: "ACP_SESSION_INIT_FAILED",
+      env: input.env,
     });
     let ensuredEvent = events.find(
       (event) =>
@@ -237,6 +238,7 @@ export class AcpxRuntime implements AcpRuntime {
         args: newCommand,
         cwd,
         fallbackCode: "ACP_SESSION_INIT_FAILED",
+        env: input.env,
       });
       ensuredEvent = events.find(
         (event) =>
@@ -259,6 +261,10 @@ export class AcpxRuntime implements AcpRuntime {
     const backendSessionId = ensuredEvent
       ? asOptionalString(ensuredEvent.acpxSessionId)
       : undefined;
+
+    if (input.env) {
+      this.sessionEnvOverrides.set(input.sessionKey, input.env);
+    }
 
     return {
       sessionKey: input.sessionKey,
@@ -311,7 +317,7 @@ export class AcpxRuntime implements AcpRuntime {
         command: this.config.command,
         args,
         cwd: state.cwd,
-        stripProviderAuthEnvVars: this.config.stripProviderAuthEnvVars,
+        env: this.sessionEnvOverrides.get(input.handle.sessionKey),
       },
       this.spawnCommandOptions,
     );
@@ -498,7 +504,6 @@ export class AcpxRuntime implements AcpRuntime {
       command: this.config.command,
       cwd: this.config.cwd,
       expectedVersion: this.config.expectedVersion,
-      stripProviderAuthEnvVars: this.config.stripProviderAuthEnvVars,
       spawnOptions: this.spawnCommandOptions,
     });
     if (!versionCheck.ok) {
@@ -522,7 +527,6 @@ export class AcpxRuntime implements AcpRuntime {
           command: this.config.command,
           args: ["--help"],
           cwd: this.config.cwd,
-          stripProviderAuthEnvVars: this.config.stripProviderAuthEnvVars,
         },
         this.spawnCommandOptions,
       );
@@ -593,6 +597,7 @@ export class AcpxRuntime implements AcpRuntime {
 
   async close(input: { handle: AcpRuntimeHandle; reason: string }): Promise<void> {
     const state = this.resolveHandleState(input.handle);
+    this.sessionEnvOverrides.delete(input.handle.sessionKey);
     const args = await this.buildVerbArgs({
       agent: state.agent,
       cwd: state.cwd,
@@ -688,7 +693,6 @@ export class AcpxRuntime implements AcpRuntime {
       acpxCommand: this.config.command,
       cwd: params.cwd,
       agent: params.agent,
-      stripProviderAuthEnvVars: this.config.stripProviderAuthEnvVars,
       spawnOptions: this.spawnCommandOptions,
     });
     const resolved = buildMcpProxyAgentCommand({
@@ -705,13 +709,14 @@ export class AcpxRuntime implements AcpRuntime {
     fallbackCode: AcpRuntimeErrorCode;
     ignoreNoSession?: boolean;
     signal?: AbortSignal;
+    env?: Record<string, string>;
   }): Promise<AcpxJsonObject[]> {
     const result = await spawnAndCollect(
       {
         command: this.config.command,
         args: params.args,
         cwd: params.cwd,
-        stripProviderAuthEnvVars: this.config.stripProviderAuthEnvVars,
+        env: params.env,
       },
       this.spawnCommandOptions,
       {

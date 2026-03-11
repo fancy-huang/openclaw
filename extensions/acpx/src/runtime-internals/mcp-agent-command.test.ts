@@ -11,7 +11,7 @@ vi.mock("./process.js", () => ({
 import { __testing, resolveAcpxAgentCommand } from "./mcp-agent-command.js";
 
 describe("resolveAcpxAgentCommand", () => {
-  it("threads stripProviderAuthEnvVars through the config show probe", async () => {
+  it("resolves agent command via config show probe", async () => {
     spawnAndCollectMock.mockResolvedValueOnce({
       stdout: JSON.stringify({
         agents: {
@@ -29,7 +29,6 @@ describe("resolveAcpxAgentCommand", () => {
       acpxCommand: "/plugin/node_modules/.bin/acpx",
       cwd: "/plugin",
       agent: "codex",
-      stripProviderAuthEnvVars: true,
     });
 
     expect(command).toBe("custom-codex");
@@ -38,7 +37,6 @@ describe("resolveAcpxAgentCommand", () => {
         command: "/plugin/node_modules/.bin/acpx",
         args: ["--cwd", "/plugin", "config", "show"],
         cwd: "/plugin",
-        stripProviderAuthEnvVars: true,
       },
       undefined,
     );

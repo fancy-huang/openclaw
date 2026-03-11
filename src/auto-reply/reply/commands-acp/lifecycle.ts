@@ -15,7 +15,10 @@ import {
   resolveAcpSessionCwd,
   resolveAcpThreadSessionDetailLines,
 } from "../../../acp/runtime/session-identifiers.js";
-import { resolveAcpSpawnRuntimePolicyError } from "../../../agents/acp-spawn.js";
+import {
+  resolveAcpSpawnAgentEnv,
+  resolveAcpSpawnRuntimePolicyError,
+} from "../../../agents/acp-spawn.js";
 import {
   resolveThreadBindingIntroText,
   resolveThreadBindingThreadName,
@@ -285,6 +288,7 @@ export async function handleAcpSpawnAction(
       agent: spawn.agentId,
       mode: spawn.mode,
       cwd: spawn.cwd,
+      agentEnv: resolveAcpSpawnAgentEnv({ cfg: params.cfg, agentId: spawn.agentId }),
     });
     initializedRuntime = {
       runtime: initialized.runtime,

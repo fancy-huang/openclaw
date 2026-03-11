@@ -327,6 +327,8 @@ export type AcpClientOptions = {
   serverArgs?: string[];
   serverVerbose?: boolean;
   verbose?: boolean;
+  /** Per-agent env overrides applied to the spawned CC process. */
+  agentEnv?: Record<string, string>;
 };
 
 export type AcpClientHandle = {
@@ -352,6 +354,8 @@ function buildServerArgs(opts: AcpClientOptions): string[] {
 
 type AcpClientSpawnEnvOptions = {
   stripKeys?: Iterable<string>;
+  /** Per-agent env overrides (e.g. ANTHROPIC_AUTH_TOKEN) applied after strip. */
+  agentEnv?: Record<string, string>;
 };
 
 export function resolveAcpClientSpawnEnv(
@@ -359,6 +363,11 @@ export function resolveAcpClientSpawnEnv(
   options: AcpClientSpawnEnvOptions = {},
 ): NodeJS.ProcessEnv {
   const env = omitEnvKeysCaseInsensitive(baseEnv, options.stripKeys ?? []);
+  if (options.agentEnv) {
+    for (const [key, value] of Object.entries(options.agentEnv)) {
+      env[key] = value;
+    }
+  }
   env.OPENCLAW_SHELL = "acp-client";
   return env;
 }
@@ -511,7 +520,7 @@ export async function createAcpClient(opts: AcpClientOptions = {}): Promise<AcpC
     stripProviderAuthEnvVars,
     activeSkillEnvKeys: getActiveSkillEnvKeys(),
   });
-  const spawnEnv = resolveAcpClientSpawnEnv(process.env, { stripKeys });
+  const spawnEnv = resolveAcpClientSpawnEnv(process.env, { stripKeys, agentEnv: opts.agentEnv });
   const spawnInvocation = resolveAcpClientSpawnInvocation(
     { serverCommand, serverArgs: effectiveArgs },
     {
