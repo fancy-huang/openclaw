@@ -143,7 +143,7 @@ export async function applyNonInteractiveAuthChoice(params: {
     runtime.error(
       [
         `Auth choice "${authChoice}" is deprecated.`,
-        'Use "--auth-choice token" (Anthropic setup-token) or "--auth-choice openai-codex".',
+        'Use "--auth-choice token" (Anthropic setup-token), "--auth-choice openai-codex", or interactive "--auth-choice openai-device-code".',
       ].join("\n"),
     );
     runtime.exit(1);
@@ -166,6 +166,17 @@ export async function applyNonInteractiveAuthChoice(params: {
       [
         'Auth choice "vllm" requires interactive mode.',
         "Use interactive onboard/configure to enter base URL, API key, and model ID.",
+      ].join("\n"),
+    );
+    runtime.exit(1);
+    return null;
+  }
+
+  if (authChoice === "openai-device-code") {
+    runtime.error(
+      [
+        'Auth choice "openai-device-code" requires interactive mode.',
+        'Run "openclaw onboard" and select OpenAI device code (Codex CLI), or use "--auth-choice openai-codex".',
       ].join("\n"),
     );
     runtime.exit(1);

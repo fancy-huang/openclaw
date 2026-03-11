@@ -11,6 +11,7 @@ export type AuthChoice =
   | "chutes"
   | "vllm"
   | "openai-codex"
+  | "openai-device-code"
   | "openai-api-key"
   | "openrouter-api-key"
   | "kilocode-api-key"
