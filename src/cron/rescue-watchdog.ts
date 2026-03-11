@@ -188,7 +188,7 @@ function resolveRemainingJobBudgetMs(params: {
 type RunBoundedResult = { ok: true } | { ok: false; error: string; aborted: boolean };
 
 async function runBoundedStep(params: {
-  run: () => Promise<void>;
+  run: (signal: AbortSignal) => Promise<void>;
   timeoutMs: number;
   abortSignal?: AbortSignal;
   label: string;
@@ -196,10 +196,12 @@ async function runBoundedStep(params: {
   if (params.abortSignal?.aborted) {
     return { ok: false, error: `${params.label} aborted`, aborted: true };
   }
+  // Internal controller so we can kill child processes on timeout/abort.
+  const stepController = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   let onAbort: (() => void) | undefined;
   try {
-    const runPromise = params.run().then(
+    const runPromise = params.run(stepController.signal).then(
       () => ({ kind: "done" as const }),
       (error: unknown) => ({ kind: "error" as const, error }),
     );
@@ -218,6 +220,8 @@ async function runBoundedStep(params: {
     if (outcome.kind === "done") {
       return { ok: true };
     }
+    // On timeout or abort, cancel in-flight child processes.
+    stepController.abort();
     if (outcome.kind === "error") {
       return {
         ok: false,
@@ -314,7 +318,7 @@ export async function runRescueWatchdogJob(params: {
         ? Math.min(RESTART_TIMEOUT_MS, remainingBeforeRestartMs)
         : RESTART_TIMEOUT_MS;
     const restartResult = await runBoundedStep({
-      run: () => service.restart({ env, stdout: process.stdout }),
+      run: (signal) => service.restart({ env, stdout: process.stdout, signal }),
       timeoutMs: restartTimeoutMs,
       abortSignal: params.abortSignal,
       label: "service restart",

@@ -108,11 +108,16 @@ export function buildLaunchAgentPlist({
 
 async function execLaunchctl(
   args: string[],
+  options?: { signal?: AbortSignal },
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   const isWindows = process.platform === "win32";
   const file = isWindows ? (process.env.ComSpec ?? "cmd.exe") : "launchctl";
   const fileArgs = isWindows ? ["/d", "/s", "/c", "launchctl", ...args] : args;
-  return await execFileUtf8(file, fileArgs, isWindows ? { windowsHide: true } : {});
+  const opts: Record<string, unknown> = isWindows ? { windowsHide: true } : {};
+  if (options?.signal) {
+    opts.signal = options.signal;
+  }
+  return await execFileUtf8(file, fileArgs, opts);
 }
 
 function resolveGuiDomain(): string {
@@ -510,19 +515,21 @@ export async function installLaunchAgent({
 export async function restartLaunchAgent({
   stdout,
   env,
+  signal,
 }: GatewayServiceControlArgs): Promise<void> {
   const serviceEnv = env ?? (process.env as GatewayServiceEnv);
   const domain = resolveGuiDomain();
   const label = resolveLaunchAgentLabel({ env: serviceEnv });
   const plistPath = resolveLaunchAgentPlistPath(serviceEnv);
+  const sig = { signal };
 
-  const runtime = await execLaunchctl(["print", `${domain}/${label}`]);
+  const runtime = await execLaunchctl(["print", `${domain}/${label}`], sig);
   const previousPid =
     runtime.code === 0
       ? parseLaunchctlPrint(runtime.stdout || runtime.stderr || "").pid
       : undefined;
 
-  const stop = await execLaunchctl(["bootout", `${domain}/${label}`]);
+  const stop = await execLaunchctl(["bootout", `${domain}/${label}`], sig);
   if (stop.code !== 0 && !isLaunchctlNotLoaded(stop)) {
     throw new Error(`launchctl bootout failed: ${stop.stderr || stop.stdout}`.trim());
   }
@@ -532,8 +539,8 @@ export async function restartLaunchAgent({
 
   // launchd can persist "disabled" state after bootout; clear it before bootstrap
   // (matches the same guard in installLaunchAgent).
-  await execLaunchctl(["enable", `${domain}/${label}`]);
-  const boot = await execLaunchctl(["bootstrap", domain, plistPath]);
+  await execLaunchctl(["enable", `${domain}/${label}`], sig);
+  const boot = await execLaunchctl(["bootstrap", domain, plistPath], sig);
   if (boot.code !== 0) {
     const detail = (boot.stderr || boot.stdout).trim();
     if (isUnsupportedGuiDomain(detail)) {
@@ -550,7 +557,7 @@ export async function restartLaunchAgent({
     throw new Error(`launchctl bootstrap failed: ${detail}`);
   }
 
-  const start = await execLaunchctl(["kickstart", "-k", `${domain}/${label}`]);
+  const start = await execLaunchctl(["kickstart", "-k", `${domain}/${label}`], sig);
   if (start.code !== 0) {
     throw new Error(`launchctl kickstart failed: ${start.stderr || start.stdout}`.trim());
   }
