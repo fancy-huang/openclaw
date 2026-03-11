@@ -5,6 +5,7 @@ import {
   hasUsableCustomProviderApiKey,
   requireApiKey,
   resolveAwsSdkEnvVarName,
+  resolveEnvApiKey,
   resolveModelAuthMode,
   resolveUsableCustomProviderApiKey,
 } from "./model-auth.js";
@@ -95,6 +96,22 @@ describe("resolveModelAuthMode", () => {
     expect(resolveModelAuthMode("aws-bedrock", undefined, { version: 1, profiles: {} })).toBe(
       "aws-sdk",
     );
+  });
+});
+
+describe("resolveEnvApiKey", () => {
+  it("resolves AZURE_OPENAI_API_KEY for azure-openai-responses", () => {
+    const previous = process.env.AZURE_OPENAI_API_KEY;
+    process.env.AZURE_OPENAI_API_KEY = "azure-from-env"; // pragma: allowlist secret
+    try {
+      expect(resolveEnvApiKey("azure-openai-responses")?.apiKey).toBe("azure-from-env");
+    } finally {
+      if (previous === undefined) {
+        delete process.env.AZURE_OPENAI_API_KEY;
+      } else {
+        process.env.AZURE_OPENAI_API_KEY = previous;
+      }
+    }
   });
 });
 
