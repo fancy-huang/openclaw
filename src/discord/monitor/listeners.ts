@@ -24,6 +24,7 @@ import {
   normalizeDiscordSlug,
   resolveDiscordAllowListMatch,
   resolveDiscordChannelConfigWithFallback,
+  resolveDiscordMemberAllowed,
   resolveGroupDmAllow,
   resolveDiscordGuildEntry,
   shouldEmitDiscordReactionNotification,
@@ -411,12 +412,32 @@ async function handleDiscordReactionEvent(
     }
 
     const isGuildMessage = Boolean(data.guild_id);
-    const guildInfo = isGuildMessage
+    let guildInfo = isGuildMessage
       ? resolveDiscordGuildEntry({
           guild: data.guild ?? undefined,
           guildEntries,
         })
       : null;
+    if (isGuildMessage && !guildInfo && data.guild_id && guildEntries) {
+      const guildEntryById = guildEntries[data.guild_id];
+      if (guildEntryById) {
+        guildInfo = {
+          ...guildEntryById,
+          id: data.guild_id,
+          slug: guildEntryById.slug ?? data.guild_id,
+        };
+      }
+      if (!guildInfo) {
+        const wildcardGuildEntry = guildEntries["*"];
+        if (wildcardGuildEntry) {
+          guildInfo = {
+            ...wildcardGuildEntry,
+            id: data.guild_id,
+            slug: wildcardGuildEntry.slug ?? data.guild_id,
+          };
+        }
+      }
+    }
     if (isGuildMessage && guildEntries && Object.keys(guildEntries).length > 0 && !guildInfo) {
       return;
     }
@@ -485,9 +506,8 @@ async function handleDiscordReactionEvent(
       reactionBase = { baseText, contextKey };
       return reactionBase;
     };
-    const emitReaction = (text: string, parentPeerId?: string) => {
-      const { contextKey } = resolveReactionBase();
-      const route = resolveAgentRoute({
+    const resolveReactionRoute = (parentPeerId?: string) =>
+      resolveAgentRoute({
         cfg: params.cfg,
         channel: "discord",
         accountId: params.accountId,
@@ -499,10 +519,66 @@ async function handleDiscordReactionEvent(
         },
         parentPeer: parentPeerId ? { kind: "channel", id: parentPeerId } : undefined,
       });
+    const emitReaction = (
+      text: string,
+      route: ReturnType<typeof resolveAgentRoute>,
+      contextKey: string,
+    ) => {
       enqueueSystemEvent(text, {
         sessionKey: route.sessionKey,
         contextKey,
       });
+    };
+    const canEmitReactionCommand = (params: {
+      channelConfig?: ReturnType<typeof resolveDiscordChannelConfigWithFallback>;
+    }) => {
+      const userAllowList = params.channelConfig?.users ?? guildInfo?.users;
+      const roleAllowList = params.channelConfig?.roles ?? guildInfo?.roles;
+      const hasRestriction =
+        (Array.isArray(userAllowList) && userAllowList.length > 0) ||
+        (Array.isArray(roleAllowList) && roleAllowList.length > 0);
+      if (!hasRestriction) {
+        return false;
+      }
+      return resolveDiscordMemberAllowed({
+        userAllowList,
+        roleAllowList,
+        memberRoleIds,
+        userId: user.id,
+        userName: user.username,
+        userTag: formatDiscordUserTag(user),
+        allowNameMatching: params.allowNameMatching,
+      });
+    };
+    const emitReactionCommand = (params: {
+      route: ReturnType<typeof resolveAgentRoute>;
+      contextKey: string;
+      channelConfig?: ReturnType<typeof resolveDiscordChannelConfigWithFallback>;
+    }) => {
+      if (action !== "added" || !canEmitReactionCommand({ channelConfig: params.channelConfig })) {
+        return;
+      }
+      const emojiLabel = formatDiscordReactionEmoji(data.emoji);
+      const reactionCommand =
+        emojiLabel === "✅"
+          ? "accept"
+          : emojiLabel === "❌"
+            ? "reject"
+            : emojiLabel === "🔁"
+              ? "correct"
+              : emojiLabel === "✨"
+                ? "confirm"
+                : null;
+      if (!reactionCommand) {
+        return;
+      }
+      enqueueSystemEvent(
+        `Reaction command: ${reactionCommand} (${emojiLabel}) for message ${data.message_id}`,
+        {
+          sessionKey: params.route.sessionKey,
+          contextKey: params.contextKey,
+        },
+      );
     };
     const shouldNotifyReaction = (options: {
       mode: "off" | "own" | "all" | "allowlist";
@@ -518,11 +594,15 @@ async function handleDiscordReactionEvent(
         allowlist: guildInfo?.users,
         allowNameMatching: params.allowNameMatching,
       });
-    const emitReactionWithAuthor = (message: { author?: User } | null) => {
+    const emitReactionWithAuthor = (
+      message: { author?: User } | null,
+      route: ReturnType<typeof resolveAgentRoute>,
+      contextKey: string,
+    ) => {
       const { baseText } = resolveReactionBase();
       const authorLabel = message?.author ? formatDiscordUserTag(message.author) : undefined;
       const text = authorLabel ? `${baseText} from ${authorLabel}` : baseText;
-      emitReaction(text, parentId);
+      emitReaction(text, route, contextKey);
     };
     const loadThreadParentInfo = async () => {
       if (!parentId) {
@@ -577,6 +657,8 @@ async function handleDiscordReactionEvent(
           return;
         }
 
+        const threadChannelConfig = resolveThreadChannelConfig();
+
         // For allowlist mode, check if user is in allowlist first
         if (reactionMode === "allowlist") {
           if (!shouldNotifyReaction({ mode: reactionMode })) {
@@ -584,8 +666,10 @@ async function handleDiscordReactionEvent(
           }
         }
 
-        const { baseText } = resolveReactionBase();
-        emitReaction(baseText, parentId);
+        const route = resolveReactionRoute(parentId);
+        const { baseText, contextKey } = resolveReactionBase();
+        emitReaction(baseText, route, contextKey);
+        emitReactionCommand({ route, contextKey, channelConfig: threadChannelConfig });
         return;
       }
 
@@ -603,7 +687,11 @@ async function handleDiscordReactionEvent(
         return;
       }
 
-      emitReactionWithAuthor(message);
+      const threadChannelConfig = resolveThreadChannelConfig();
+      const route = resolveReactionRoute(parentId);
+      const { contextKey } = resolveReactionBase();
+      emitReactionWithAuthor(message, route, contextKey);
+      emitReactionCommand({ route, contextKey, channelConfig: threadChannelConfig });
       return;
     }
 
@@ -641,8 +729,10 @@ async function handleDiscordReactionEvent(
         }
       }
 
-      const { baseText } = resolveReactionBase();
-      emitReaction(baseText, parentId);
+      const route = resolveReactionRoute(parentId);
+      const { baseText, contextKey } = resolveReactionBase();
+      emitReaction(baseText, route, contextKey);
+      emitReactionCommand({ route, contextKey, channelConfig });
       return;
     }
 
@@ -653,7 +743,10 @@ async function handleDiscordReactionEvent(
       return;
     }
 
-    emitReactionWithAuthor(message);
+    const route = resolveReactionRoute(parentId);
+    const { contextKey } = resolveReactionBase();
+    emitReactionWithAuthor(message, route, contextKey);
+    emitReactionCommand({ route, contextKey, channelConfig });
   } catch (err) {
     params.logger.error(danger(`discord reaction handler failed: ${String(err)}`));
   }

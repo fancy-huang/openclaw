@@ -1121,6 +1121,84 @@ describe("discord DM reaction handling", () => {
     }
     expect(routeArgs.peer).toEqual({ kind: "group", id: "channel-1" });
   });
+
+  it("reuses one route and one context key for triage reaction commands", async () => {
+    enqueueSystemEventSpy.mockClear();
+    resolveAgentRouteMock.mockClear();
+
+    const data = makeReactionEvent({
+      guildId: "guild-123",
+      botAsAuthor: true,
+      emojiName: "✅",
+      userId: "123",
+      guild: { name: "Test Guild" },
+    });
+    const client = makeReactionClient({ channelType: ChannelType.GuildText });
+    const listener = new DiscordReactionListener(
+      makeReactionListenerParams({
+        guildEntries: makeEntries({
+          "guild-123": {
+            slug: "guild-123",
+            reactionNotifications: "own",
+            users: ["123"],
+          },
+        }),
+      }),
+    );
+
+    await listener.handle(data, client);
+
+    expect(resolveAgentRouteMock).toHaveBeenCalledOnce();
+    expect(enqueueSystemEventSpy).toHaveBeenCalledTimes(2);
+
+    const firstCall = enqueueSystemEventSpy.mock.calls[0] as [
+      string,
+      { sessionKey: string; contextKey?: string },
+    ];
+    const secondCall = enqueueSystemEventSpy.mock.calls[1] as [
+      string,
+      { sessionKey: string; contextKey?: string },
+    ];
+
+    expect(firstCall[0]).toContain("Discord reaction added");
+    expect(secondCall[0]).toContain("Reaction command: accept (✅)");
+    expect(secondCall[1].sessionKey).toBe(firstCall[1].sessionKey);
+    expect(secondCall[1].contextKey).toBe(firstCall[1].contextKey);
+  });
+
+  it("does not emit triage reaction commands for unauthorized reactors", async () => {
+    enqueueSystemEventSpy.mockClear();
+    resolveAgentRouteMock.mockClear();
+
+    const data = makeReactionEvent({
+      guildId: "guild-123",
+      botAsAuthor: true,
+      emojiName: "✅",
+      userId: "untrusted-user",
+      guild: { name: "Test Guild" },
+    });
+    const client = makeReactionClient({ channelType: ChannelType.GuildText });
+    const listener = new DiscordReactionListener(
+      makeReactionListenerParams({
+        guildEntries: makeEntries({
+          "guild-123": {
+            slug: "guild-123",
+            reactionNotifications: "own",
+            users: ["123"],
+          },
+        }),
+      }),
+    );
+
+    await listener.handle(data, client);
+
+    expect(resolveAgentRouteMock).toHaveBeenCalledOnce();
+    expect(enqueueSystemEventSpy).toHaveBeenCalledOnce();
+
+    const [text] = enqueueSystemEventSpy.mock.calls[0] as [string, { sessionKey: string }];
+    expect(text).toContain("Discord reaction added");
+    expect(text).not.toContain("Reaction command:");
+  });
 });
 
 describe("discord reaction notification modes", () => {
