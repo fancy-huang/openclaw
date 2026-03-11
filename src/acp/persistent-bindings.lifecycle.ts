@@ -1,3 +1,4 @@
+import { resolveAcpSpawnAgentEnv } from "../agents/acp-spawn.js";
 import type { OpenClawConfig } from "../config/config.js";
 import type { SessionAcpMeta } from "../config/sessions/types.js";
 import { logVerbose } from "../globals.js";
@@ -80,13 +81,15 @@ export async function ensureConfiguredAcpBindingSession(params: {
       });
     }
 
+    const targetAgentId = params.spec.acpAgentId ?? params.spec.agentId;
     await acpManager.initializeSession({
       cfg: params.cfg,
       sessionKey,
-      agent: params.spec.acpAgentId ?? params.spec.agentId,
+      agent: targetAgentId,
       mode: params.spec.mode,
       cwd: params.spec.cwd,
       backendId: params.spec.backend,
+      agentEnv: resolveAcpSpawnAgentEnv({ cfg: params.cfg, agentId: targetAgentId }),
     });
 
     return {
@@ -174,6 +177,7 @@ export async function resetAcpSessionInPlace(params: {
       mode,
       cwd,
       backendId: normalizeText(meta.backend) ?? normalizeText(params.cfg.acp?.backend),
+      agentEnv: resolveAcpSpawnAgentEnv({ cfg: params.cfg, agentId: agent }),
     });
 
     const runtimeOptionsPatch = Object.fromEntries(
