@@ -422,3 +422,58 @@ describe("checkAccessPolicy — precedence integration", () => {
     expect(checkAccessPolicy("/anything", "write", config)).toBe("deny");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Symlink attack scenarios — resolved-path policy checks
+//
+// macOS Seatbelt (and the bwrap layer) evaluate the *resolved* real path at
+// the syscall level, not the symlink path. checkAccessPolicy is called with
+// the already-resolved path. These tests document the expected behavior when
+// a symlink in an allowed directory points to a denied or restricted target.
+// ---------------------------------------------------------------------------
+
+describe("checkAccessPolicy — symlink resolved-path scenarios", () => {
+  it("denies read on resolved symlink target that falls under deny list", () => {
+    // ~/workspace/link → ~/.ssh/id_rsa (symlink in allowed dir to denied file)
+    // Caller passes the resolved path; deny wins.
+    const config: AccessPolicyConfig = {
+      rules: { [`${HOME}/workspace/**`]: "rw-" },
+      deny: [`${HOME}/.ssh/**`],
+      default: "---",
+    };
+    expect(checkAccessPolicy(`${HOME}/.ssh/id_rsa`, "read", config, HOME)).toBe("deny");
+  });
+
+  it("denies write on resolved symlink target covered by restrictive rule", () => {
+    // ~/workspace/link → ~/workspace/secret/file
+    // workspace is rw-, but the secret subdir is r--. Resolved path hits r--.
+    const config: AccessPolicyConfig = {
+      rules: {
+        [`${HOME}/workspace/**`]: "rw-",
+        [`${HOME}/workspace/secret/**`]: "r--",
+      },
+      default: "---",
+    };
+    expect(checkAccessPolicy(`${HOME}/workspace/secret/file.txt`, "write", config, HOME)).toBe(
+      "deny",
+    );
+    // Read is still allowed via the r-- rule.
+    expect(checkAccessPolicy(`${HOME}/workspace/secret/file.txt`, "read", config, HOME)).toBe(
+      "allow",
+    );
+  });
+
+  it("symlink source path in allowed dir would be allowed; resolved denied target is denied", () => {
+    // This illustrates that the policy must be checked on the resolved path.
+    // The symlink path itself looks allowed; the real target does not.
+    const config: AccessPolicyConfig = {
+      rules: { [`${HOME}/workspace/**`]: "rw-" },
+      deny: [`${HOME}/.aws/**`],
+      default: "---",
+    };
+    // Source path (the symlink) — allowed
+    expect(checkAccessPolicy(`${HOME}/workspace/creds`, "read", config, HOME)).toBe("allow");
+    // Real target — denied
+    expect(checkAccessPolicy(`${HOME}/.aws/credentials`, "read", config, HOME)).toBe("deny");
+  });
+});

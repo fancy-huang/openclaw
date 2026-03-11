@@ -104,6 +104,53 @@ describe("generateSeatbeltProfile", () => {
     expect(() => generateSeatbeltProfile({}, HOME)).not.toThrow();
   });
 
+  // ---------------------------------------------------------------------------
+  // Symlink attack mitigation — profile ordering
+  //
+  // macOS Seatbelt evaluates the *resolved* (real) path at syscall time, not
+  // the symlink path. So a symlink in an allowed directory pointing to a denied
+  // target is blocked by the deny rule for the real path — but only if that
+  // deny rule appears AFTER the allow rule for the workspace in the profile
+  // (SBPL: last matching rule wins).
+  // ---------------------------------------------------------------------------
+
+  it("deny list for sensitive path appears after workspace allow — symlink to deny target is blocked", () => {
+    // If ~/workspace/link → ~/.ssh/id_rsa, seatbelt evaluates ~/.ssh/id_rsa.
+    // The deny entry for ~/.ssh must appear after the workspace allow so it wins.
+    const config: AccessPolicyConfig = {
+      rules: { [`${HOME}/workspace/**`]: "rw-" },
+      deny: [`${HOME}/.ssh/**`],
+      default: "---",
+    };
+    const profile = generateSeatbeltProfile(config, HOME);
+    const workspaceAllowIdx = profile.indexOf("(allow file-read*");
+    const sshDenyIdx = profile.lastIndexOf("(deny file-read*");
+    expect(workspaceAllowIdx).toBeGreaterThan(-1);
+    expect(sshDenyIdx).toBeGreaterThan(workspaceAllowIdx);
+    expect(profile).toContain(`${HOME}/.ssh`);
+    expect(profile).toContain(`${HOME}/workspace`);
+  });
+
+  it("restrictive rule on subdir appears after broader rw rule — covers symlink to restricted subtree", () => {
+    // ~/workspace/** is rw-, ~/workspace/secret/** is r--.
+    // A symlink ~/workspace/link → ~/workspace/secret/file: seatbelt sees the
+    // real path ~/workspace/secret/... which must hit the narrower r-- rule.
+    // The deny write for secret must appear after the allow write for workspace.
+    const config: AccessPolicyConfig = {
+      rules: {
+        [`${HOME}/workspace/**`]: "rw-",
+        [`${HOME}/workspace/secret/**`]: "r--",
+      },
+      default: "---",
+    };
+    const profile = generateSeatbeltProfile(config, HOME);
+    const workspaceWriteIdx = profile.indexOf("(allow file-write*");
+    const secretWriteDenyIdx = profile.lastIndexOf("(deny file-write*");
+    expect(workspaceWriteIdx).toBeGreaterThan(-1);
+    expect(secretWriteDenyIdx).toBeGreaterThan(workspaceWriteIdx);
+    expect(profile).toContain(`${HOME}/workspace/secret`);
+  });
+
   it("glob patterns are stripped to their longest concrete prefix", () => {
     const config: AccessPolicyConfig = {
       deny: ["/Users/kaveri/.ssh/**"],
