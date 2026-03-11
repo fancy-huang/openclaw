@@ -86,11 +86,21 @@ if [[ -f "$HASH_FILE" ]]; then
 fi
 
 pnpm -s exec tsc -p "$A2UI_RENDERER_DIR/tsconfig.json"
-ROLLDOWN_CLI="$(find "$ROOT_DIR/node_modules/.pnpm" -path '*/node_modules/rolldown/bin/cli.mjs' -print -quit 2>/dev/null || true)"
-if [[ -z "$ROLLDOWN_CLI" ]]; then
-  echo "Unable to find installed rolldown CLI under $ROOT_DIR/node_modules/.pnpm" >&2
+ROLLDOWN_CMD=()
+if [[ -x "$ROOT_DIR/node_modules/.bin/rolldown" ]]; then
+  ROLLDOWN_CMD=("$ROOT_DIR/node_modules/.bin/rolldown")
+elif command -v rolldown >/dev/null 2>&1; then
+  ROLLDOWN_CMD=(rolldown)
+else
+  ROLLDOWN_CLI="$(find "$ROOT_DIR/node_modules/.pnpm" -path '*/node_modules/rolldown/bin/cli.mjs' -print -quit 2>/dev/null || true)"
+  if [[ -n "$ROLLDOWN_CLI" ]]; then
+    ROLLDOWN_CMD=(node "$ROLLDOWN_CLI")
+  fi
+fi
+if [[ "${#ROLLDOWN_CMD[@]}" -eq 0 ]]; then
+  echo "Unable to find installed rolldown CLI in node_modules/.bin, PATH, or $ROOT_DIR/node_modules/.pnpm" >&2
   exit 1
 fi
-node "$ROLLDOWN_CLI" -c "$A2UI_APP_DIR/rolldown.config.mjs"
+"${ROLLDOWN_CMD[@]}" -c "$A2UI_APP_DIR/rolldown.config.mjs"
 
 echo "$current_hash" > "$HASH_FILE"
