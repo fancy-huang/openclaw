@@ -106,7 +106,13 @@ export function generateBwrapArgs(
   }
 
   // Apply rules: upgrade paths with w bit to read-write binds.
-  const ruleEntries = Object.entries(config.rules ?? {});
+  // Sort by concrete path length ascending so less-specific mounts are applied
+  // first — bwrap applies mounts in order, and later mounts win for overlapping
+  // paths. Without sorting, a broad rw bind (e.g. ~/dev) could be emitted after
+  // a narrow ro bind (~/dev/secret), wiping out the intended restriction.
+  const ruleEntries = Object.entries(config.rules ?? {}).toSorted(
+    ([a], [b]) => patternToPath(a, homeDir).length - patternToPath(b, homeDir).length,
+  );
   for (const [pattern, perm] of ruleEntries) {
     const p = patternToPath(pattern, homeDir);
     if (!p || p === "/") {

@@ -94,6 +94,34 @@ describe("generateBwrapArgs", () => {
   it("does not crash on empty config", () => {
     expect(() => generateBwrapArgs({}, HOME)).not.toThrow();
   });
+
+  it("emits broader mounts before narrower ones so specific overrides win", () => {
+    // ~/dev/** is rw, ~/dev/secret/** is ro. The ro bind MUST come after the rw
+    // bind in the args so it takes precedence in bwrap's mount evaluation.
+    const config: AccessPolicyConfig = {
+      // Deliberately insert secret first so Object.entries() would yield it first
+      // without sorting — proving the sort is what fixes the order.
+      rules: {
+        [`${HOME}/dev/secret/**`]: "r--",
+        [`${HOME}/dev/**`]: "rw-",
+      },
+      default: "---",
+    };
+    const args = generateBwrapArgs(config, HOME);
+    const bindArgs = args.filter((a) => a === "--bind-try" || a === "--ro-bind-try");
+    const bindPaths = args
+      .map((a, i) => (args[i - 1] === "--bind-try" || args[i - 1] === "--ro-bind-try" ? a : null))
+      .filter(Boolean);
+
+    const devIdx = bindPaths.indexOf(`${HOME}/dev`);
+    const secretIdx = bindPaths.indexOf(`${HOME}/dev/secret`);
+    // ~/dev (broader) must appear before ~/dev/secret (narrower).
+    expect(devIdx).toBeGreaterThanOrEqual(0);
+    expect(secretIdx).toBeGreaterThan(devIdx);
+    // And the types must be right.
+    expect(bindArgs[devIdx]).toBe("--bind-try");
+    expect(bindArgs[secretIdx]).toBe("--ro-bind-try");
+  });
 });
 
 describe("wrapCommandWithBwrap", () => {
