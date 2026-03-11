@@ -53,8 +53,11 @@ import {
 } from "./tool-policy-pipeline.js";
 import {
   applyOwnerOnlyToolPolicy,
+  buildPluginToolGroups,
   collectExplicitAllowlist,
+  expandPluginGroups,
   mergeAlsoAllowPolicy,
+  normalizeToolName,
   resolveToolProfilePolicy,
 } from "./tool-policy.js";
 import { resolveWorkspaceRoot } from "./workspace-dir.js";
@@ -284,6 +287,7 @@ export function createOpenClawCodingTools(options?: {
     agentProviderPolicy,
     profile,
     providerProfile,
+    explicitProfileAlsoAllow,
     profileAlsoAllow,
     providerProfileAlsoAllow,
   } = resolveEffectiveToolPolicy({
@@ -569,6 +573,39 @@ export function createOpenClawCodingTools(options?: {
   // Security: treat unknown/undefined as unauthorized (opt-in, not opt-out)
   const senderIsOwner = options?.senderIsOwner === true;
   const toolsByAuthorization = applyOwnerOnlyToolPolicy(toolsForModelProvider, senderIsOwner);
+  // Sandbox step: merge sandbox allow with the agent's explicit tools.alsoAllow entries
+  // (plugins, or explicitly re-exposed tools) so they are not dropped (see #41757).
+  // Sandbox deny still applies. Preserve sandbox semantics where an empty allowlist
+  // means "allow all" (sandbox/tool-policy.ts): only merge when sandbox.tools.allow
+  // is non-empty, and only with explicitProfileAlsoAllow (no implicit exec/fs exposure).
+  // Only compute plugin groups and expansion when sandbox is enabled and allow is non-empty.
+  const sandboxStepPolicy = (() => {
+    const sandboxAllow = sandbox?.tools?.allow;
+    if (!sandbox?.tools || !sandboxAllow || sandboxAllow.length === 0) {
+      return sandbox?.tools;
+    }
+    const pluginToolGroups = buildPluginToolGroups({
+      tools: toolsByAuthorization,
+      toolMeta: (tool) => getPluginToolMeta(tool),
+    });
+    const expandedExplicitAlsoAllow = expandPluginGroups(
+      explicitProfileAlsoAllow,
+      pluginToolGroups,
+    );
+    const pluginToolNameSet = new Set(pluginToolGroups.all);
+    const pluginAllow =
+      expandedExplicitAlsoAllow && expandedExplicitAlsoAllow.length > 0
+        ? expandedExplicitAlsoAllow.filter((name) => pluginToolNameSet.has(normalizeToolName(name)))
+        : undefined;
+    if (!pluginAllow || pluginAllow.length === 0) {
+      return sandbox.tools;
+    }
+    return {
+      allow: Array.from(new Set([...sandboxAllow, ...pluginAllow])),
+      deny: sandbox.tools.deny,
+    };
+  })();
+
   const subagentFiltered = applyToolPolicyPipeline({
     tools: toolsByAuthorization,
     toolMeta: (tool) => getPluginToolMeta(tool),
@@ -586,7 +623,7 @@ export function createOpenClawCodingTools(options?: {
         groupPolicy,
         agentId,
       }),
-      { policy: sandbox?.tools, label: "sandbox tools.allow" },
+      { policy: sandboxStepPolicy, label: "sandbox tools.allow" },
       { policy: subagentPolicy, label: "subagent tools.allow" },
     ],
   });
